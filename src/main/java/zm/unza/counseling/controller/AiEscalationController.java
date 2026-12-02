@@ -14,6 +14,7 @@ import zm.unza.counseling.repository.AppointmentRepository;
 import zm.unza.counseling.repository.ChatMessageRepository;
 import zm.unza.counseling.repository.CrisisAlertRepository;
 import zm.unza.counseling.repository.MessageRepository;
+import zm.unza.counseling.service.AuditLogService;
 import zm.unza.counseling.service.ai.CrisisExplanationService;
 import zm.unza.counseling.service.ai.CrisisExplanationService.Source;
 
@@ -39,6 +40,7 @@ public class AiEscalationController {
     private final AppointmentRepository appointments;
     private final CrisisExplanationService explainer;
     private final AiAssistantSettingsRepository settingsRepository;
+    private final AuditLogService auditLog;
 
     @GetMapping
     public Map<String, Object> queue(@RequestParam(defaultValue = "0") int page,
@@ -68,6 +70,61 @@ public class AiEscalationController {
     public Map<String, Object> one(@PathVariable Long id) {
         return toItem(alerts.findById(id).orElseThrow(() -> new NoSuchElementException("Alert not found")),
                 explanationsOn());
+    }
+
+    /**
+     * The AI-chat conversation an escalation came from: each student message with the AI's reply,
+     * oldest first, the flagged message marked. Only for escalated AI-chat alerts (safeguarding);
+     * every viewing is written to the audit log. Runs outside the class's read-only transaction so
+     * the audit write commits on its own (and cannot roll back the counsellor's view).
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @GetMapping("/{id}/conversation")
+    public Map<String, Object> conversation(@PathVariable Long id,
+                                            org.springframework.security.core.Authentication auth,
+                                            jakarta.servlet.http.HttpServletRequest request) {
+        CrisisAlert a = alerts.findById(id).orElseThrow(() -> new NoSuchElementException("Alert not found"));
+        boolean aiChat = a.getTriggeredKeywords() != null && a.getTriggeredKeywords().startsWith(AI_CHAT_TAG);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("alertId", a.getId());
+        out.put("available", false);
+        List<Map<String, Object>> turns = new ArrayList<>();
+        if (aiChat && a.getSourceId() != null) {
+            chatMessages.findById(a.getSourceId()).ifPresent(flagged -> {
+                String sid = flagged.getSessionId();
+                List<zm.unza.counseling.entity.ChatMessage> rows = sid == null ? List.of(flagged)
+                        : chatMessages.findTop200ByUserIdAndSessionIdOrderByIdAsc(flagged.getUserId(), sid);
+                for (zm.unza.counseling.entity.ChatMessage m : rows) {
+                    Map<String, Object> t = new LinkedHashMap<>();
+                    t.put("id", m.getId());
+                    t.put("at", m.getCreatedAt());
+                    t.put("studentMessage", m.getMessage());
+                    t.put("aiReply", m.getResponse());
+                    t.put("flagged", m.getId().equals(flagged.getId()));
+                    t.put("crisisLevel", m.getCrisisLevel());
+                    turns.add(t);
+                }
+            });
+        }
+        out.put("turns", turns);
+        if (!turns.isEmpty()) {
+            out.put("available", true);
+        } else {
+            // The student cleared the chat (or the alert is not from the AI chat): show what the alert kept.
+            out.put("reason", aiChat ? "The student has deleted this conversation. The flagged message kept with the alert is shown instead."
+                                     : "This alert did not come from the AI chat.");
+            out.put("flaggedText", a.getSourceExcerpt());
+        }
+        try {
+            String who = auth == null ? null : auth.getName();
+            auditLog.logAction("VIEW_AI_CONVERSATION", "CrisisAlert", String.valueOf(id),
+                    "Viewed AI chat conversation for escalation " + id + " (" + turns.size() + " messages)",
+                    who, request == null ? null : request.getRemoteAddr(), true);
+        } catch (Exception ignored) {
+            // Never block a counsellor's safeguarding review because the audit write failed.
+        }
+        return out;
     }
 
     /** Read-only lookup (this controller is read-only, so it must not create the settings row). */
