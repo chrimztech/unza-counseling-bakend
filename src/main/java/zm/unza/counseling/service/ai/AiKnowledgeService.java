@@ -185,6 +185,15 @@ public class AiKnowledgeService {
         return idx.search(tokenize(query), k, MIN_SCORE);
     }
 
+    /** How strongly the query matches one scenario (raw BM25, no cut-off); used by SHAP/LIME. */
+    public double matchScore(String query, Long scenarioId) {
+        Bm25Index idx = index();
+        return idx.size() == 0 ? 0 : idx.score(tokenize(query), scenarioId);
+    }
+
+    /** The retrieval threshold below which a scenario is not used. */
+    public static double minMatchScore() { return MIN_SCORE; }
+
     // ============================================================================ settings
 
     @Transactional
@@ -438,6 +447,7 @@ public class AiKnowledgeService {
         private final List<Integer> lengths = new ArrayList<>();
         private final Map<String, Integer> df = new HashMap<>();
         private final double avgLen;
+        private final Map<Long, Integer> positions = new HashMap<>();
 
         Bm25Index(List<AiCounsellingScenario> scenarios) {
             long total = 0;
@@ -458,6 +468,26 @@ public class AiKnowledgeService {
         }
 
         int size() { return docs.size(); }
+
+        /** Raw BM25 score of one scenario for the query (no cut-offs), or 0 if it is not indexed. */
+        double score(List<String> query, Long scenarioId) {
+            int n = docs.size();
+            for (int i = 0; i < n; i++) {
+                if (!Objects.equals(docs.get(i).getId(), scenarioId)) continue;
+                Map<String, Integer> tf = tfs.get(i);
+                double score = 0;
+                for (String t : new LinkedHashSet<>(query)) {
+                    Integer f = tf.get(t);
+                    if (f == null) continue;
+                    int d = df.getOrDefault(t, 0);
+                    double idf = Math.log(1 + (n - d + 0.5) / (d + 0.5));
+                    score += idf * (f * (K1 + 1)) / (f + K1 * (1 - B + B * lengths.get(i) / avgLen));
+                }
+                if (Boolean.TRUE.equals(docs.get(i).getGoldExample())) score *= GOLD_BOOST;
+                return score;
+            }
+            return 0;
+        }
 
         List<RetrievedExample> search(List<String> query, int k, double minScore) {
             Set<String> terms = new LinkedHashSet<>(query);

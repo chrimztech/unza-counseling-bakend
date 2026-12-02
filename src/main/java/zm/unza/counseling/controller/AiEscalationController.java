@@ -41,6 +41,7 @@ public class AiEscalationController {
     private final CrisisExplanationService explainer;
     private final AiAssistantSettingsRepository settingsRepository;
     private final AuditLogService auditLog;
+    private final zm.unza.counseling.service.ai.DecisionAttributionService attribution;
 
     @GetMapping
     public Map<String, Object> queue(@RequestParam(defaultValue = "0") int page,
@@ -115,6 +116,15 @@ public class AiEscalationController {
             out.put("reason", aiChat ? "The student has deleted this conversation. The flagged message kept with the alert is shown instead."
                                      : "This alert did not come from the AI chat.");
             out.put("flaggedText", a.getSourceExcerpt());
+        }
+        // SHAP/LIME word weights for the flagged message, only when an admin has explanations on.
+        if (explanationsOn()) {
+            String flaggedText = turns.stream().filter(t -> Boolean.TRUE.equals(t.get("flagged")))
+                    .map(t -> (String) t.get("studentMessage")).findFirst().orElse(a.getSourceExcerpt());
+            if (flaggedText != null && !flaggedText.isBlank()) {
+                try { out.put("wordWeights", attribution.analyze(flaggedText)); }
+                catch (Exception e) { org.slf4j.LoggerFactory.getLogger(AiEscalationController.class).warn("Word weights failed for alert {}", id, e); }
+            }
         }
         try {
             String who = auth == null ? null : auth.getName();
