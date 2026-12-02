@@ -114,7 +114,9 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Not authenticated"));
         }
         String username = auth.getName();
+        // The principal name is the email (see UserDetailsServiceImpl); some accounts' username differs.
         User user = userRepository.findByUsername(username)
+                .or(() -> userRepository.findByEmail(username))
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
         Map<String, Object> profile = new LinkedHashMap<>();
         profile.put("id", user.getId());
