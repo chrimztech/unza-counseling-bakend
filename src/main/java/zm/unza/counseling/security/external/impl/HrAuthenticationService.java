@@ -46,7 +46,7 @@ public class HrAuthenticationService implements ExternalAuthenticationService {
             System.out.println("Attempting HR authentication for staff: " + username);
             
             // HR API accepts full email as username (e.g., chrishent.mutondo@unza.ac.zm)
-            String hrUsername = username;
+            String hrUsername = username == null ? null : username.trim();
             
             System.out.println("HR Username: " + hrUsername);
             
@@ -56,25 +56,27 @@ public class HrAuthenticationService implements ExternalAuthenticationService {
                 loginHeaders.setContentType(MediaType.APPLICATION_JSON);
                 loginHeaders.set("Accept", "application/json");
     
-                Map<String, String> loginRequest = Map.of(
-                    "username", hrUsername,
-                    "password", password
-                );
-    
-                HttpEntity<Map<String, String>> loginEntity = new HttpEntity<>(loginRequest, loginHeaders);
-    
                 String loginUrl = UriComponentsBuilder.fromHttpUrl(hrApiUrl + hrLoginEndpoint)
                         .build()
                         .toUriString();
-    
                 System.out.println("HR Login URL: " + loginUrl);
-                System.out.println("HR Login Request: " + loginRequest);
-    
-                ResponseEntity<HrLoginResponse> loginResponse = restTemplate.postForEntity(loginUrl, loginEntity, HrLoginResponse.class);
-    
+                // Never log the request body: it contains the staff member's password.
+
+                ResponseEntity<HrLoginResponse> loginResponse;
+                try {
+                    loginResponse = postLogin(loginUrl, loginHeaders, hrUsername, password);
+                } catch (org.springframework.web.client.HttpClientErrorException.Unauthorized e) {
+                    // HR accounts use @unza.ac.zm. Staff often type the older @unza.zm form, which HR
+                    // rejects; retry once with the HR form (only once, so HR's lockout isn't triggered).
+                    String alt = alternateHrEmail(hrUsername);
+                    if (alt == null) throw e;
+                    System.out.println("HR rejected " + hrUsername + "; retrying once as " + alt);
+                    hrUsername = alt;
+                    loginResponse = postLogin(loginUrl, loginHeaders, hrUsername, password);
+                }
+
                 System.out.println("HR Login Response Status: " + loginResponse.getStatusCode());
-                // System.out.println("HR Login Response Body: " + loginResponse.getBody());
-    
+
                 if (loginResponse.getStatusCode() != HttpStatus.OK || loginResponse.getBody() == null || loginResponse.getBody().getToken() == null) {
                     System.out.println("HR authentication failed for staff (login step): " + username);
                     return new ExternalAuthResponse(false, "Invalid HR credentials");
@@ -117,6 +119,19 @@ public class HrAuthenticationService implements ExternalAuthenticationService {
                 throw new ExternalAuthenticationException("HR authentication failed: " + e.getMessage(), e);
             }
         }
+
+    private ResponseEntity<HrLoginResponse> postLogin(String url, HttpHeaders headers, String user, String password) {
+        Map<String, String> body = Map.of("username", user, "password", password);
+        return restTemplate.postForEntity(url, new HttpEntity<>(body, headers), HrLoginResponse.class);
+    }
+
+    /** "name@unza.zm" -> "name@unza.ac.zm"; null when there is no alternative to try. */
+    static String alternateHrEmail(String username) {
+        if (username == null) return null;
+        String u = username.trim();
+        return u.toLowerCase(java.util.Locale.ROOT).endsWith("@unza.zm")
+                ? u.substring(0, u.length() - "@unza.zm".length()) + "@unza.ac.zm" : null;
+    }
 
     @Override
     public boolean validateUserExists(String username) {

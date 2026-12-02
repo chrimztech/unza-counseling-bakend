@@ -330,14 +330,26 @@ public class MultiSourceAuthService {
             }
         } catch (ExternalAuthenticationException e) {
             String errorMsg = e.getMessage();
+            if (errorMsg != null && errorMsg.contains("Too many")) {
+                // HR's own lockout after repeated failed attempts: more tries extend it.
+                System.err.println("HR lockout (too many attempts)");
+                throw new ValidationException("The UNZA HR system has temporarily locked sign-in for this account after "
+                        + "several failed attempts. Please wait at least 15 minutes before trying again, and check your "
+                        + "HR portal password first.");
+            }
             if (errorMsg != null && (errorMsg.contains("temporarily unavailable") ||
                 errorMsg.contains("not accessible") ||
-                errorMsg.contains("taking too long") ||
-                errorMsg.contains("Too many"))) {
-                System.err.println("HR system rate limit or timeout - providing user-friendly message");
-                throw new ValidationException("HR system is busy or rate limited. Please wait a few minutes before trying again.");
+                errorMsg.contains("taking too long"))) {
+                System.err.println("HR system unavailable or timing out");
+                throw new ValidationException("The UNZA HR system is not responding right now. Please try again in a few minutes.");
             }
-            
+            if (errorMsg != null && errorMsg.contains("401")) {
+                System.err.println("HR rejected the credentials (401)");
+                throw new ValidationException("The UNZA HR system did not accept this email and password. Staff sign in "
+                        + "with their UNZA email (ending @unza.ac.zm) and their HR portal password. After several failed "
+                        + "attempts HR locks sign-in for a while.");
+            }
+
             System.err.println("HR Authentication failed: " + e.getMessage());
             throw new ValidationException("HR Authentication failed. Please check your credentials and try again.");
         }
