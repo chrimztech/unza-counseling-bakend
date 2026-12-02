@@ -67,7 +67,15 @@ class AiKnowledgeImportTest {
         when(guid.findAllByOrderBySortOrderAscIdAsc()).thenReturn(r.guidance());
         AiAssistantSettingsRepository set = mock(AiAssistantSettingsRepository.class);
         when(set.findById(AiAssistantSettings.SINGLETON_ID)).thenReturn(Optional.of(new AiAssistantSettings()));
-        AiKnowledgeService svc = new AiKnowledgeService(scen, guid, set, new AiScenarioImporter());
+        zm.unza.counseling.repository.SupportContactSettingsRepository contactRepo =
+                mock(zm.unza.counseling.repository.SupportContactSettingsRepository.class);
+        zm.unza.counseling.entity.SupportContactSettings contacts = new zm.unza.counseling.entity.SupportContactSettings();
+        contacts.setSecurityPhone("+260 211 000 001");
+        when(contactRepo.findById(zm.unza.counseling.entity.SupportContactSettings.SINGLETON_ID)).thenReturn(Optional.of(contacts));
+        AiKnowledgeService svc = new AiKnowledgeService(scen, guid, set, new AiScenarioImporter(),
+                new zm.unza.counseling.service.SupportContactService(contactRepo));
+        // With no free-text crisis contacts, the admin-configured numbers reach the AI's instructions.
+        assertTrue(svc.buildWellnessSystemPrompt("hello", null, null).systemPrompt().contains("UNZA Security: +260 211 000 001"));
 
         String[] probes = {
                 "I can't pay my tuition fees and I might be deregistered",

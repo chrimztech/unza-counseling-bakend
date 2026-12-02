@@ -96,6 +96,7 @@ public class AiKnowledgeService {
     private final AiCategoryGuidanceRepository guidanceRepository;
     private final AiAssistantSettingsRepository settingsRepository;
     private final AiScenarioImporter importer;
+    private final zm.unza.counseling.service.SupportContactService supportContacts;
 
     private volatile Bm25Index index;
 
@@ -127,8 +128,10 @@ public class AiKnowledgeService {
         sb.append("\n## UNZA services you can refer students to\n")
           .append(blankTo(settings.getCampusServices(), DEFAULT_CAMPUS_SERVICES.strip())).append('\n');
 
+        // Free-text contacts (super admin, AI settings) first, then the numbers an admin set in Settings.
+        String structuredContacts = supportContacts.current().asText();
         sb.append("\n## Crisis and emergency contacts\n")
-          .append(blankTo(settings.getCrisisContacts(),
+          .append(blankTo(settings.getCrisisContacts(), !structuredContacts.isBlank() ? structuredContacts :
                   "No contacts configured yet. Do not give any phone number; tell the student to contact "
                   + "emergency services or go to the nearest clinic/hospital now, and to reach the UNZA "
                   + "Counselling Centre or a trusted person immediately.")).append('\n');
