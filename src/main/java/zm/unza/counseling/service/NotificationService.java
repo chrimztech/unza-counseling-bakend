@@ -15,6 +15,16 @@ import zm.unza.counseling.entity.Notification;
 import zm.unza.counseling.entity.NotificationPreference;
 import zm.unza.counseling.repository.NotificationPreferenceRepository;
 import zm.unza.counseling.repository.NotificationRepository;
+import zm.unza.counseling.repository.UserRepository;
+import zm.unza.counseling.entity.Role;
+import zm.unza.counseling.entity.User;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +32,53 @@ public class NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final NotificationPreferenceRepository notificationPreferenceRepository;
+    private final UserRepository userRepository;
+    /** Optional: present when WebSocket messaging is configured. */
+    private final ObjectProvider<SimpMessagingTemplate> messagingTemplate;
+
+    /**
+     * Crisis alert to everyone who must act on it: all active counsellors, admins and super admins
+     * (link {@code staffUrl}), plus UNZA Security when {@code critical} (link to the Security dashboard).
+     * Saved for the notification bell and pushed live to anyone signed in.
+     */
+    public void notifyCrisis(String title, String message, boolean critical, String staffUrl) {
+        Set<Long> staff = activeIdsWithRole(Role.ERole.ROLE_COUNSELOR, Role.ERole.ROLE_ADMIN, Role.ERole.ROLE_SUPER_ADMIN);
+        sendNotifications(staff, title, message, "CRISIS_ALERT", "CRITICAL", staffUrl);
+        if (critical) {
+            Set<Long> security = activeIdsWithRole(Role.ERole.ROLE_SECURITY);
+            security.removeAll(staff);
+            sendNotifications(security, title, message, "CRISIS_ALERT", "CRITICAL", "/security/dashboard");
+        }
+    }
+
+    private Set<Long> activeIdsWithRole(Role.ERole... roles) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Role.ERole r : roles) {
+            userRepository.findByRolesName(r).stream()
+                    .filter(u -> !Boolean.FALSE.equals(u.getActive()))
+                    .forEach(u -> ids.add(u.getId()));
+        }
+        return ids;
+    }
+
+    /** Pushes saved notifications to their recipients' live channel (/user/queue/notifications). */
+    private void pushLive(List<Notification> saved) {
+        SimpMessagingTemplate template = messagingTemplate.getIfAvailable();
+        if (template == null || saved.isEmpty()) return;
+        try {
+            // The WebSocket principal name is the user's email (see StompAuthChannelInterceptor).
+            Map<Long, String> emails = userRepository.findAllById(
+                            saved.stream().map(Notification::getRecipientId).distinct().toList())
+                    .stream().filter(u -> u.getEmail() != null)
+                    .collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+            for (Notification n : saved) {
+                String email = emails.get(n.getRecipientId());
+                if (email != null) template.convertAndSendToUser(email, "/queue/notifications", n);
+            }
+        } catch (Exception ignored) {
+            // Live push is best effort: the notification is already saved for the bell.
+        }
+    }
 
     /**
      * Send system notification
@@ -90,7 +147,7 @@ public class NotificationService {
                 .toList();
 
         if (!notifications.isEmpty()) {
-            notificationRepository.saveAllAndFlush(notifications);
+            pushLive(notificationRepository.saveAllAndFlush(notifications));
         }
     }
 

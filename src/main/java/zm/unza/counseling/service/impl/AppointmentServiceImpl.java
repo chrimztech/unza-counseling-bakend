@@ -1517,14 +1517,8 @@ public class AppointmentServiceImpl implements AppointmentService {
             String notifBody = "Client " + clientName.trim() + " submitted an appointment with potential crisis indicators: "
                     + String.join(", ", result.triggeredKeywords()) + ". Immediate review required.";
 
-            List<User> counselors = userRepository.findByRolesName(Role.ERole.ROLE_COUNSELOR);
-            List<User> admins = userRepository.findByRolesName(Role.ERole.ROLE_ADMIN);
-            java.util.Set<Long> recipientIds = new java.util.HashSet<>();
-            counselors.forEach(u -> recipientIds.add(u.getId()));
-            admins.forEach(u -> recipientIds.add(u.getId()));
-
-            notificationService.sendNotifications(recipientIds, notifTitle, notifBody, "CRISIS_ALERT", "CRITICAL",
-                    "/counselor/crisis-alerts");
+            notificationService.notifyCrisis(notifTitle, notifBody,
+                    result.severity() == CrisisDetectionService.Severity.CRITICAL, "/counselor/crisis-alerts");
             log.warn("CRISIS ALERT [{}] — appointment {} for client {}: {}",
                     result.severity(), appointment.getId(), client.getId(), result.triggeredKeywords());
         } catch (Exception e) {

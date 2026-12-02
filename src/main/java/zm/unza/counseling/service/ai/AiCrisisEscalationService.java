@@ -125,14 +125,11 @@ public class AiCrisisEscalationService {
             String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
                     + (user.getLastName() == null ? "" : user.getLastName())).trim();
             String who = name.isEmpty() ? "A user" : name;
-            Set<Long> ids = new HashSet<>();
-            userRepository.findByRolesName(Role.ERole.ROLE_COUNSELOR).forEach(u -> ids.add(u.getId()));
-            userRepository.findByRolesName(Role.ERole.ROLE_ADMIN).forEach(u -> ids.add(u.getId()));
-            notificationService.sendNotifications(ids,
+            notificationService.notifyCrisis(
                     critical ? "⚠ CRITICAL: Crisis Indicators in AI Chat" : "⚠ Crisis Indicators in AI Chat",
                     who + " expressed potential crisis indicators to the AI Wellness Assistant. Immediate review recommended."
                             + reasonForCounsellors(crisis),
-                    "CRISIS_ALERT", "CRITICAL", "/counselor/ai-escalations");
+                    critical, "/counselor/ai-escalations");
         } catch (Exception e) {
             log.error("Failed to escalate AI chat crisis for user {}: {}", user.getId(), e.getMessage(), e);
         }

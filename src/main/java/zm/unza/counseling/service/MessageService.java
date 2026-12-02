@@ -100,13 +100,8 @@ public class MessageService {
 
                 String notifTitle = "⚠ Crisis Indicators in Message";
                 String notifBody = senderName.trim() + " sent a message with potential crisis indicators. Immediate review recommended.";
-                List<User> counselors = userRepository.findByRolesName(Role.ERole.ROLE_COUNSELOR);
-                List<User> admins    = userRepository.findByRolesName(Role.ERole.ROLE_ADMIN);
-                java.util.Set<Long> ids = new java.util.HashSet<>();
-                counselors.forEach(u -> ids.add(u.getId()));
-                admins.forEach(u -> ids.add(u.getId()));
-                notificationService.sendNotifications(ids, notifTitle, notifBody,
-                        "CRISIS_ALERT", "CRITICAL", "/counselor/crisis-alerts");
+                notificationService.notifyCrisis(notifTitle, notifBody,
+                        crisis.severity() == CrisisDetectionService.Severity.CRITICAL, "/counselor/crisis-alerts");
             }
         } catch (Exception e) {
             // Non-critical — message is already saved
