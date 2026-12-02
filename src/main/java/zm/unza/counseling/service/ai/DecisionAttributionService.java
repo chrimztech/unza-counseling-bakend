@@ -55,6 +55,30 @@ public class DecisionAttributionService {
 
     public Report analyze(String text) { return analyze(text, 400, 1000); }
 
+    /**
+     * The same analysis for the student's own "How I worked this out" window. Internal scenario codes
+     * and the counsellor's risk label are replaced by the scenario's general category.
+     */
+    public Report forStudent(String text) {
+        Report r = analyze(text, 200, 500);
+        List<AiKnowledgeService.RetrievedExample> hits = knowledge.retrieve(r.text(), 3);
+        if (hits.isEmpty()) return r;
+        AiCounsellingScenario top = hits.get(0).scenario();
+        String internal = label(top);
+        String cat = top.getProblemCategory() == null ? "" : " (" + top.getProblemCategory() + ")";
+        String friendly = "a similar situation UNZA counsellors have handled" + cat;
+        java.util.function.UnaryOperator<String> clean = s -> s == null ? null
+                : s.replace("counsellor scenario " + internal, friendly).replace("scenario " + internal, friendly);
+        ModelExplanation g = r.guidance();
+        ModelExplanation guidance = g == null ? null : new ModelExplanation(g.model(),
+                "How much did each word lead me to " + friendly + "?",
+                "Matched " + friendly, g.value(), g.baseValue(), g.valueUnit(),
+                g.words().stream().map(w -> new WordWeight(w.start(), w.end(), w.text(), w.shap(), w.shapStdErr(), w.lime(),
+                        w.insideMatchedPhrase(), clean.apply(w.reason()))).toList(),
+                g.shapMethod(), g.limeIntercept(), g.limeR2(), g.evaluations(), g.millis(), g.checks());
+        return new Report(r.text(), r.decision(), clean.apply(r.decisionDetail()), r.risk(), guidance, r.workingAsIntended());
+    }
+
     public Report analyze(String text, int maxPermutations, int limeSamples) {
         String t = text == null ? "" : text.strip();
         if (t.length() > 4000) t = t.substring(0, 4000);

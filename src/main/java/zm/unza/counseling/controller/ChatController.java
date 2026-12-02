@@ -40,6 +40,7 @@ public class ChatController {
     private final AiAssistantService assistant;
     private final AiCrisisEscalationService crisisEscalation;
     private final AiStudentMemoryService studentMemory;
+    private final zm.unza.counseling.service.ai.DecisionAttributionService attribution;
 
     /**
      * Resolve the authenticated caller's user id. Derived from the SecurityContext/Principal
@@ -210,6 +211,11 @@ public class ChatController {
         body.put("model", model);
         // Step-by-step account of how the reply was produced ("How I worked this out" panel).
         body.put("trace", trace);
+        // SHAP/LIME word weights for this message: only when student explanations are on (trace sent).
+        if (trace != null) {
+            try { body.put("wordWeights", attribution.forStudent(message)); }
+            catch (Exception e) { log.warn("Word weights failed for chat message {}: {}", savedId, e.toString()); }
+        }
         body.put("timestamp", createdAt);
         return ResponseEntity.ok(ApiResponse.success(body, "Message sent"));
     }
