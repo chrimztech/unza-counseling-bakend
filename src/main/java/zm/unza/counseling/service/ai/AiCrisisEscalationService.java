@@ -33,6 +33,7 @@ public class AiCrisisEscalationService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final SecurityAlertService securityAlertService;
+    private final zm.unza.counseling.repository.AiAssistantSettingsRepository settingsRepository;
 
     /**
      * HIGH-severity phrases from the shared scanner that indicate danger to the person. The others
@@ -64,6 +65,18 @@ public class AiCrisisEscalationService {
     /** Whether a HIGH phrase from the shared list raises an alert when it appears in the AI chat. */
     public static boolean isChatAlertPhrase(String phrase) {
         return CHAT_ALERT_HIGH.contains(phrase);
+    }
+
+    /**
+     * " Flagged because the message contained: 'x', 'y'." when an admin has counsellor explanations
+     * switched on; empty otherwise (the same switch as the AI Escalations highlights).
+     */
+    private String reasonForCounsellors(CrisisDetectionService.CrisisResult crisis) {
+        boolean on = settingsRepository == null || settingsRepository.findById(zm.unza.counseling.entity.AiAssistantSettings.SINGLETON_ID)
+                .map(zm.unza.counseling.entity.AiAssistantSettings::counsellorExplanationsOn).orElse(true);
+        if (!on || crisis.triggeredKeywords().isEmpty()) return "";
+        return " Flagged because the message contained: "
+                + String.join(", ", crisis.triggeredKeywords().stream().map(k -> "'" + k + "'").toList()) + ".";
     }
 
     /** Never throws — the student's chat reply must not fail because escalation did. */
@@ -117,8 +130,9 @@ public class AiCrisisEscalationService {
             userRepository.findByRolesName(Role.ERole.ROLE_ADMIN).forEach(u -> ids.add(u.getId()));
             notificationService.sendNotifications(ids,
                     critical ? "⚠ CRITICAL: Crisis Indicators in AI Chat" : "⚠ Crisis Indicators in AI Chat",
-                    who + " expressed potential crisis indicators to the AI Wellness Assistant. Immediate review recommended.",
-                    "CRISIS_ALERT", "CRITICAL", "/counselor/crisis-alerts");
+                    who + " expressed potential crisis indicators to the AI Wellness Assistant. Immediate review recommended."
+                            + reasonForCounsellors(crisis),
+                    "CRISIS_ALERT", "CRITICAL", "/counselor/ai-escalations");
         } catch (Exception e) {
             log.error("Failed to escalate AI chat crisis for user {}: {}", user.getId(), e.getMessage(), e);
         }

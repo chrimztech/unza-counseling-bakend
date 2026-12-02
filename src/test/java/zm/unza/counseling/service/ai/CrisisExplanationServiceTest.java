@@ -13,7 +13,7 @@ class CrisisExplanationServiceTest {
 
     private final CrisisDetectionService detector = new CrisisDetectionService();
     private final AiCrisisEscalationService chatScanner =
-            new AiCrisisEscalationService(detector, null, null, null, null);
+            new AiCrisisEscalationService(detector, null, null, null, null, null);
     private final CrisisExplanationService explainer = new CrisisExplanationService(detector, chatScanner);
 
     @Test

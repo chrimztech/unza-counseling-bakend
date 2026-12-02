@@ -10,7 +10,7 @@ class CrisisDetectionTest {
 
     private final CrisisDetectionService shared = new CrisisDetectionService();
     // Only scan() is exercised, which uses nothing but the shared scanner.
-    private final AiCrisisEscalationService chat = new AiCrisisEscalationService(shared, null, null, null, null);
+    private final AiCrisisEscalationService chat = new AiCrisisEscalationService(shared, null, null, null, null, null);
 
     @Test
     void everydayWordsNoLongerTriggerCritical() {
