@@ -44,6 +44,17 @@ public class AiAssistantSettings {
     @Column(name = "use_ai_drafts")
     private Boolean useAiDrafts = true;
 
+    /** Show students the "How I worked this out" steps under each AI reply. Null means true. */
+    @Column(name = "student_explanations_enabled")
+    private Boolean studentExplanationsEnabled = true;
+
+    /** Show counsellors the word-level "why flagged" highlights on crisis escalations. Null means true. */
+    @Column(name = "counsellor_explanations_enabled")
+    private Boolean counsellorExplanationsEnabled = true;
+
+    public boolean studentExplanationsOn() { return !Boolean.FALSE.equals(studentExplanationsEnabled); }
+    public boolean counsellorExplanationsOn() { return !Boolean.FALSE.equals(counsellorExplanationsEnabled); }
+
     /** Real phone numbers / places to go in an emergency. The AI only quotes what is here. */
     @Column(name = "crisis_contacts", columnDefinition = "TEXT")
     private String crisisContacts;

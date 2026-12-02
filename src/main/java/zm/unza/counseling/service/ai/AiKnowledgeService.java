@@ -203,6 +203,7 @@ public class AiKnowledgeService {
             s.setUseAiDrafts(Boolean.TRUE.equals(body.get("useAiDrafts")));
             invalidate();
         }
+        applyExplainability(s, body);
         if (body.containsKey("examplesPerReply")) {
             int n = Integer.parseInt(String.valueOf(body.get("examplesPerReply")));
             if (n < 0 || n > MAX_EXAMPLES) throw new ValidationException("examplesPerReply must be between 0 and " + MAX_EXAMPLES);
@@ -213,6 +214,22 @@ public class AiKnowledgeService {
         if (body.containsKey("additionalInstructions")) s.setAdditionalInstructions(limit(body.get("additionalInstructions"), 8000));
         s.setUpdatedBy(actor);
         return settingsRepository.save(s);
+    }
+
+    /** The two explainability switches; admins as well as super admins may change these. */
+    @Transactional
+    public AiAssistantSettings updateExplainability(Map<String, Object> body, String actor) {
+        AiAssistantSettings s = settings();
+        applyExplainability(s, body);
+        s.setUpdatedBy(actor);
+        return settingsRepository.save(s);
+    }
+
+    private static void applyExplainability(AiAssistantSettings s, Map<String, Object> body) {
+        if (body.containsKey("studentExplanationsEnabled"))
+            s.setStudentExplanationsEnabled(Boolean.TRUE.equals(body.get("studentExplanationsEnabled")));
+        if (body.containsKey("counsellorExplanationsEnabled"))
+            s.setCounsellorExplanationsEnabled(Boolean.TRUE.equals(body.get("counsellorExplanationsEnabled")));
     }
 
     // ============================================================================ import

@@ -8,6 +8,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import zm.unza.counseling.entity.CrisisAlert;
+import zm.unza.counseling.entity.AiAssistantSettings;
+import zm.unza.counseling.repository.AiAssistantSettingsRepository;
 import zm.unza.counseling.repository.AppointmentRepository;
 import zm.unza.counseling.repository.ChatMessageRepository;
 import zm.unza.counseling.repository.CrisisAlertRepository;
@@ -36,6 +38,7 @@ public class AiEscalationController {
     private final MessageRepository messages;
     private final AppointmentRepository appointments;
     private final CrisisExplanationService explainer;
+    private final AiAssistantSettingsRepository settingsRepository;
 
     @GetMapping
     public Map<String, Object> queue(@RequestParam(defaultValue = "0") int page,
@@ -50,8 +53,10 @@ public class AiEscalationController {
         Map<String, Object> counts = new LinkedHashMap<>();
         for (CrisisAlert.AlertStatus s : CrisisAlert.AlertStatus.values()) counts.put(s.name(), alerts.countByStatus(s));
 
+        boolean explain = explanationsOn();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("items", p.getContent().stream().map(this::toItem).toList());
+        out.put("items", p.getContent().stream().map(a -> toItem(a, explain)).toList());
+        out.put("explanationsEnabled", explain);
         out.put("page", p.getNumber());
         out.put("totalPages", p.getTotalPages());
         out.put("totalElements", p.getTotalElements());
@@ -61,10 +66,17 @@ public class AiEscalationController {
 
     @GetMapping("/{id}")
     public Map<String, Object> one(@PathVariable Long id) {
-        return toItem(alerts.findById(id).orElseThrow(() -> new NoSuchElementException("Alert not found")));
+        return toItem(alerts.findById(id).orElseThrow(() -> new NoSuchElementException("Alert not found")),
+                explanationsOn());
     }
 
-    private Map<String, Object> toItem(CrisisAlert a) {
+    /** Read-only lookup (this controller is read-only, so it must not create the settings row). */
+    private boolean explanationsOn() {
+        return settingsRepository.findById(AiAssistantSettings.SINGLETON_ID)
+                .map(AiAssistantSettings::counsellorExplanationsOn).orElse(true);
+    }
+
+    private Map<String, Object> toItem(CrisisAlert a, boolean explain) {
         String raw = a.getTriggeredKeywords() == null ? "" : a.getTriggeredKeywords();
         boolean aiChat = raw.startsWith(AI_CHAT_TAG);
         Source source = aiChat ? Source.AI_CHAT
@@ -73,9 +85,14 @@ public class AiEscalationController {
                 .map(String::strip).filter(k -> !k.isEmpty()).toList();
 
         String text = a.getSourceExcerpt() != null ? a.getSourceExcerpt() : lookupText(a, source);
-        CrisisExplanationService.Explanation ex = text != null
-                ? explainer.explain(text, source)
-                : explainer.fromKeywords(keywords, a.getSeverity().name());
+        CrisisExplanationService.Explanation ex;
+        if (!explain) {
+            // Explanations switched off by an admin: counsellors still see the flagged text, just
+            // without highlights, phrase table or "why flagged" sentence.
+            ex = new CrisisExplanationService.Explanation(text, a.getSeverity().name(), List.of(), List.of(), null, text != null);
+        } else {
+            ex = text != null ? explainer.explain(text, source) : explainer.fromKeywords(keywords, a.getSeverity().name());
+        }
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", a.getId());

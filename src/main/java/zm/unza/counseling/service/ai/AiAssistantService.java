@@ -107,8 +107,11 @@ public class AiAssistantService {
         }
         convo.add(AiMessage.user(userTurn));
         AiResult result = gateway.chat(prompt.systemPrompt(), convo);
-        return new WellnessReply(result, buildTrace(user, verbatimTurns, prompt, crisisDetected, result),
-                prompt.examples().size());
+        // Admins can switch the student-facing "How I worked this out" panel off; clients hide the
+        // button when no trace is sent.
+        List<Map<String, Object>> trace = knowledge.settings().studentExplanationsOn()
+                ? buildTrace(user, verbatimTurns, prompt, crisisDetected, result) : null;
+        return new WellnessReply(result, trace, prompt.examples().size());
     }
 
     /**
