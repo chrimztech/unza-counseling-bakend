@@ -48,6 +48,7 @@ public class UserService {
     private final UserFeedbackRepository userFeedbackRepository;
     private final UserConsentRepository userConsentRepository;
     private final MessageRepository messageRepository;
+    private final AccountTypeService accountTypes;
 
     @PersistenceContext
     private EntityManager em;
@@ -132,35 +133,9 @@ public class UserService {
 
         user.setRoles(new java.util.HashSet<>(java.util.Set.of(newRole)));
         userRepository.saveAndFlush(user);
-        syncAccountType(id, roleEnum);
+        accountTypes.syncOne(id, true);   // keep users.user_type in line with the new role
+        em.clear();                 // the reload below must see the new type
         return getUserById(id);
-    }
-
-    /**
-     * Keeps the account type (users.user_type, the single-table discriminator) in line with the
-     * role. Changing only the role left a promoted counsellor stored as USER/CLIENT, so parts of the
-     * system that load counsellors by type (counsellor lists, case and intake assignment, client
-     * lists) still treated them as a student. JPA cannot change an entity's type, hence native SQL.
-     */
-    private void syncAccountType(Long id, Role.ERole role) {
-        String type = switch (role) {
-            case ROLE_COUNSELOR -> "COUNSELOR";
-            case ROLE_ADMIN, ROLE_SUPER_ADMIN -> "ADMIN";
-            default -> null;
-        };
-        if (type != null) {
-            em.createNativeQuery("UPDATE users SET user_type = :type WHERE id = :id")
-                    .setParameter("type", type).setParameter("id", id).executeUpdate();
-            if ("COUNSELOR".equals(type)) {
-                em.createNativeQuery("UPDATE users SET available_for_appointments = true WHERE id = :id AND available_for_appointments IS NULL")
-                        .setParameter("id", id).executeUpdate();
-            }
-        } else {
-            // Moved back to a non-staff role: a leftover COUNSELOR/ADMIN type would keep them listed as staff.
-            em.createNativeQuery("UPDATE users SET user_type = 'USER' WHERE id = :id AND user_type IN ('COUNSELOR', 'ADMIN')")
-                    .setParameter("id", id).executeUpdate();
-        }
-        em.clear();   // the next load must see the new type
     }
 
     public User updateUser(Long id, User user) {

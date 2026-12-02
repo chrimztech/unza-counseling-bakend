@@ -1,43 +1,34 @@
 package zm.unza.counseling.config;
 
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * One-time-per-start repair: accounts given the counsellor role before role changes also updated
- * the account type were left stored as USER/CLIENT, so counsellor lists, case and intake
- * assignment, and client lists treated them as students. Promotes them to COUNSELOR, which is
- * what CounselorIdentityService already does lazily on some paths. Admins are left alone.
- * Idempotent: does nothing once every counsellor has the right type.
+ * Start-up repair of account types (see AccountTypeService): students stored as USER become CLIENT
+ * so they appear in the client list; counsellors stored as USER/CLIENT become COUNSELOR.
+ * Admins are left alone. Idempotent.
  */
 @Slf4j
 @Component
 public class CounselorTypeRepair {
 
-    @PersistenceContext
-    private EntityManager em;
+    private final zm.unza.counseling.service.AccountTypeService accountTypes;
 
-    @Transactional
+    public CounselorTypeRepair(zm.unza.counseling.service.AccountTypeService accountTypes) {
+        this.accountTypes = accountTypes;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void repair() {
         try {
-            int n = em.createNativeQuery("""
-                    UPDATE users u SET user_type = 'COUNSELOR',
-                        available_for_appointments = COALESCE(u.available_for_appointments, true)
-                    WHERE COALESCE(u.user_type, '') NOT IN ('COUNSELOR', 'ADMIN')
-                      AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-                                  WHERE ur.user_id = u.id AND r.name = 'ROLE_COUNSELOR')
-                      AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-                                      WHERE ur.user_id = u.id AND r.name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN'))
-                    """).executeUpdate();
-            if (n > 0) log.info("Counsellor type repair: promoted {} account(s) with the counsellor role to COUNSELOR", n);
+            int[] n = accountTypes.repairAll();
+            if (n[0] + n[1] > 0) {
+                log.info("Account type repair: {} student account(s) -> CLIENT, {} counsellor account(s) -> COUNSELOR", n[0], n[1]);
+            }
         } catch (Exception e) {
-            log.warn("Counsellor type repair skipped: {}", e.getMessage());
+            log.warn("Account type repair skipped: {}", e.getMessage());
         }
     }
 }

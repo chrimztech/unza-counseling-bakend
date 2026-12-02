@@ -44,6 +44,7 @@ public class MultiSourceAuthService {
     private final PasswordEncoder passwordEncoder;
     private final ExternalAuthenticationService sisAuthenticationService;
     private final ExternalAuthenticationService hrAuthenticationService;
+    private final AccountTypeService accountTypeService;
 
     public MultiSourceAuthService(
             UserRepository userRepository,
@@ -52,7 +53,8 @@ public class MultiSourceAuthService {
             AuthenticationManager authenticationManager,
             PasswordEncoder passwordEncoder,
             @Qualifier("sisAuthenticationService") ExternalAuthenticationService sisAuthenticationService,
-            @Qualifier("hrAuthenticationService") ExternalAuthenticationService hrAuthenticationService) {
+            @Qualifier("hrAuthenticationService") ExternalAuthenticationService hrAuthenticationService,
+            AccountTypeService accountTypeService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.jwtService = jwtService;
@@ -60,6 +62,7 @@ public class MultiSourceAuthService {
         this.passwordEncoder = passwordEncoder;
         this.sisAuthenticationService = sisAuthenticationService;
         this.hrAuthenticationService = hrAuthenticationService;
+        this.accountTypeService = accountTypeService;
     }
 
     @Transactional
@@ -569,6 +572,13 @@ public class MultiSourceAuthService {
         // Update last login time
         userForToken.setLastLogin(LocalDateTime.now());
         userRepository.save(userForToken);
+
+        // Keep the stored account type in line with the roles (students -> CLIENT, etc.).
+        try {
+            accountTypeService.syncOne(userForToken.getId());
+        } catch (Exception e) {
+            System.out.println("Account type sync skipped for user " + userForToken.getId() + ": " + e.getMessage());
+        }
 
         // Check if user requires consent (clients/students/staff who haven't signed)
         boolean requiresConsent = isClientRequiringConsent(userForToken);
