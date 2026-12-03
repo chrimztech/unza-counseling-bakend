@@ -32,10 +32,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 @RequiredArgsConstructor
 public class UserService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
     
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -263,6 +268,11 @@ public class UserService {
     private void permanentlyDeleteUser(User user) {
         guardAgainstSelfRemoval(user);
         guardAgainstRemovingLastAdministrator(user);
+        // First clear everything linked to this user by a foreign key, children before
+        // parents (e.g. case documents before cases), straight from the database's own FK
+        // metadata, so newer or legacy tables can never block the delete.
+        recordDeletion.clearReferencesToUser(user.getId());
+        // Then the tables that reference users without a foreign key (reports, goals, …).
         cascadeDeleteClinicalRecords(user.getId());
         deleteUserOwnedArtifacts(user);
         userRepository.delete(user);
@@ -345,6 +355,16 @@ public class UserService {
         // rows remain to clean up here.
         deleteByUserIdIfTableExists("notifications", "recipient_id", userId);
         deleteByUserIdIfTableExists("chat_messages", "user_id", userId);
+        // The AI's long-term memory of this student (no foreign key, so clean it up by hand).
+        deleteByUserIdIfTableExists("ai_user_memory", "user_id", userId);
+        deleteByUserIdIfTableExists("session_notes", "counselor_id", userId);
+        // Security incident records are kept, but no longer name the deleted reporter
+        // (this column stores the user id as text).
+        if (tableExists("security_alerts")) {
+            em.createNativeQuery("UPDATE security_alerts SET reported_by_user_id = NULL " +
+                            "WHERE reported_by_user_id = CAST(:userId AS varchar)")
+                    .setParameter("userId", userId).executeUpdate();
+        }
         deleteByUserIdIfTableExists("user_dashboard_config", "user_id", userId);
         deleteByUserIdIfTableExists("keyboard_shortcuts", "user_id", userId);
         deleteByUserIdIfTableExists("user_bookmarks", "user_id", userId);
@@ -377,7 +397,8 @@ public class UserService {
         Number tableCount = (Number) em.createNativeQuery(
                         "SELECT COUNT(1) " +
                                 "FROM information_schema.tables " +
-                                "WHERE table_schema = 'public' AND table_name = :tableName"
+                                // Only real tables: views (e.g. client_dashboard) cannot be deleted from.
+                                "WHERE table_schema = 'public' AND table_name = :tableName AND table_type = 'BASE TABLE'"
                 )
                 .setParameter("tableName", tableName)
                 .getSingleResult();

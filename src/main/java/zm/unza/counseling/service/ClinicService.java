@@ -22,10 +22,15 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 @Transactional
 public class ClinicService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
 
     private final ClinicReferralRepository referralRepo;
     private final ClinicVisitRepository visitRepo;
@@ -105,7 +110,7 @@ public class ClinicService {
     }
 
     public void deleteReferral(Long id) {
-        referralRepo.delete(findReferral(id));
+        recordDeletion.deleteWithDependents("clinic_referrals", findReferral(id).getId());
     }
 
     // ── Clinic Visits ─────────────────────────────────────────────────────

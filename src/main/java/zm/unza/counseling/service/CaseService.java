@@ -37,9 +37,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class CaseService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
 
     private static final Logger log = LoggerFactory.getLogger(CaseService.class);
 
@@ -217,16 +222,21 @@ public class CaseService {
     @Transactional
     public void deleteCase(Long id) {
         Case caseEntity = getCaseOrThrow(id);
+        // Only the super admin may remove a case that already has sessions or reports.
+        boolean superAdmin = recordDeletion.currentUserIsSuperAdmin();
 
-        if (sessionRepository.countByLinkedCaseId(id) > 0) {
+        if (!superAdmin && sessionRepository.countByLinkedCaseId(id) > 0) {
             throw new ValidationException("Case cannot be permanently deleted because session records already exist. Close the case instead to preserve history.");
         }
-        if (reportRepository.countByCaseId(id) > 0) {
+        if (!superAdmin && reportRepository.countByCaseId(id) > 0) {
             throw new ValidationException("Case cannot be permanently deleted because reports already reference it. Close the case instead to preserve history.");
         }
 
         clearCaseLinks(caseEntity);
-        caseRepository.delete(caseEntity);
+        // reports.case_id is a plain column (no foreign key), so unlink it explicitly.
+        recordDeletion.setNull("reports", "case_id", id);
+        // Removes the case and clears anything else still linked to it (e.g. clinic referrals).
+        recordDeletion.deleteWithDependents("cases", id);
     }
 
     @Transactional

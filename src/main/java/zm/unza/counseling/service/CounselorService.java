@@ -20,10 +20,16 @@ import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 
 @Service
 @RequiredArgsConstructor
 public class CounselorService {
+
+    // Counsellors are rows in the users table, so they go through the full user delete.
+    @Autowired @Lazy
+    private UserService userService;
     
     private final CounselorRepository counselorRepository;
     private final RoleRepository roleRepository;
@@ -151,6 +157,6 @@ public class CounselorService {
         if (!counselorRepository.existsById(id)) {
             throw new ResourceNotFoundException("Counselor not found with id: " + id);
         }
-        counselorRepository.deleteById(id);
+        userService.deleteUser(id, true);
     }
 }

@@ -52,6 +52,8 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import zm.unza.counseling.service.RecordDeletionService;
 
 /**
  * Implementation of AppointmentService
@@ -61,6 +63,10 @@ import java.util.UUID;
 @Slf4j
 @Transactional
 public class AppointmentServiceImpl implements AppointmentService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final DateTimeFormatter NOTIFICATION_DATE_FORMAT = DateTimeFormatter.ofPattern("dd MMM yyyy 'at' HH:mm");
@@ -307,6 +313,11 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     public void deleteAppointment(Long id) {
         Appointment appointment = getAppointmentOrThrow(id);
+        if (recordDeletion.currentUserIsSuperAdmin()) {
+            // Super admin: permanent delete, including the appointment's session records.
+            recordDeletion.deleteWithDependents("appointments", appointment.getId());
+            return;
+        }
         assertAppointmentUpdatable(appointment, "delete");
         if (sessionRepository.findFirstByAppointmentIdOrderBySessionDateDesc(appointment.getId()).isPresent()) {
             throw new ValidationException("Appointments with session records cannot be deleted. Cancel or complete the appointment instead to preserve history.");

@@ -26,6 +26,10 @@ import java.util.stream.Collectors;
 @Transactional
 public class AcademicPerformanceService {
 
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
+
     private final AcademicPerformanceRepository academicPerformanceRepository;
     private final ClientRepository clientRepository;
 
@@ -142,7 +146,10 @@ public class AcademicPerformanceService {
     }
 
     public void deleteAcademicPerformance(Long id) {
-        academicPerformanceRepository.deleteById(id);
+        if (!academicPerformanceRepository.existsById(id)) {
+            throw new IllegalArgumentException("Academic performance record not found: " + id);
+        }
+        recordDeletion.deleteWithDependents("academic_performance", id);
     }
 
     public AcademicStatistics getStatistics() {

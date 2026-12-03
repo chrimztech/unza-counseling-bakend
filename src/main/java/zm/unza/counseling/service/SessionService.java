@@ -19,10 +19,15 @@ import zm.unza.counseling.repository.SessionRepository;
 import zm.unza.counseling.repository.UserRepository;
 
 import java.time.LocalDateTime;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 @RequiredArgsConstructor
 public class SessionService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
 
     private static final Logger log = LoggerFactory.getLogger(SessionService.class);
 
@@ -241,7 +246,7 @@ public class SessionService {
     public void deleteSession(Long id) {
         Session session = sessionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found"));
-        sessionRepository.delete(session);
+        recordDeletion.deleteWithDependents("sessions", session.getId());
     }
     
     @Transactional(readOnly = true)

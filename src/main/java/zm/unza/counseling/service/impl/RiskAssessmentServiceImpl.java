@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import zm.unza.counseling.service.RecordDeletionService;
 
 /**
  * Implementation of RiskAssessmentService
@@ -26,6 +27,10 @@ import java.util.List;
 @Service
 @Transactional
 public class RiskAssessmentServiceImpl implements RiskAssessmentService {
+
+    // Field-injected so the existing constructors stay unchanged.
+    @Autowired
+    private RecordDeletionService recordDeletion;
 
     @Autowired
     private RiskAssessmentRepository riskAssessmentRepository;
@@ -90,7 +95,7 @@ public class RiskAssessmentServiceImpl implements RiskAssessmentService {
     @Override
     public void deleteRiskAssessment(Long id) {
         RiskAssessment riskAssessment = getRiskAssessmentById(id);
-        riskAssessmentRepository.delete(riskAssessment);
+        recordDeletion.deleteWithDependents("risk_assessments", riskAssessment.getId());
     }
 
     @Override
