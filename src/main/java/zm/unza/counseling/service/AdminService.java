@@ -1,6 +1,7 @@
 package zm.unza.counseling.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,7 +26,14 @@ import org.springframework.context.annotation.Lazy;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AdminService {
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
+    @Autowired
+    private RoleAccessPolicy roleAccess;
 
     // Admins are rows in the users table, so they go through the full user delete.
     @Autowired @Lazy
@@ -47,6 +55,8 @@ public class AdminService {
 
     @Transactional
     public Admin createAdmin(CreateAdminRequest request) {
+        // Administrators control other people's access, so only a super administrator adds them.
+        roleAccess.requireSuperAdmin("create administrator accounts");
         String email = request.getEmail().trim();
         validateNewAdmin(email);
         String adminLevel = normalizeAdminLevel(request.getAdminLevel());
@@ -89,13 +99,18 @@ public class AdminService {
         return adminRepository.save(admin);
     }
 
-    // Note: intentionally does not touch `roles` (e.g. granting/revoking
-    // ROLE_SUPER_ADMIN) — that's security-sensitive and already has a
-    // dedicated, SUPER_ADMIN-only endpoint (UserController#assignRole).
-    // This only updates the admin's profile fields.
+    // Profile fields can be edited by any administrator. Changing the admin level
+    // changes the role, so that part is super-admin only and goes through assignRole.
     @Transactional
     public Admin updateAdmin(Long id, UpdateAdminRequest request) {
         Admin admin = adminIdentityService.getOrCreateAdmin(id);
+        String requestedLevel = request.getAdminLevel() == null ? null : normalizeAdminLevel(request.getAdminLevel());
+        // Compare with the real role, not the stored label, so a profile edit never changes access by accident.
+        String currentLevel = admin.hasRole("ROLE_SUPER_ADMIN") ? "SUPER_ADMIN" : "STANDARD_ADMIN";
+        boolean levelChanges = requestedLevel != null && !requestedLevel.equals(currentLevel);
+        if (levelChanges) {
+            roleAccess.requireSuperAdmin("change an administrator's level");
+        }
 
         if (request.getEmail() != null && !request.getEmail().trim().isEmpty()) {
             String email = request.getEmail().trim();
@@ -116,15 +131,38 @@ public class AdminService {
         if (request.getPhoneNumber() != null) {
             admin.setPhoneNumber(trimToNull(request.getPhoneNumber()));
         }
-        if (request.getAdminLevel() != null) {
-            admin.setAdminLevel(normalizeAdminLevel(request.getAdminLevel()));
-        }
         if (request.getDepartmentManaged() != null) {
             admin.setDepartmentManaged(trimToNull(request.getDepartmentManaged()));
         }
         admin.setUpdatedAt(LocalDateTime.now());
+        Admin saved = adminRepository.save(admin);
 
-        return adminRepository.save(admin);
+        // The level is the role: change it through the guarded role change, which also
+        // grants/removes ROLE_SUPER_ADMIN and keeps admin_level in step.
+        if (levelChanges) {
+            adminRepository.flush();
+            userService.assignRole(id, "SUPER_ADMIN".equals(requestedLevel) ? "SUPER_ADMIN" : "ADMIN");
+            return adminIdentityService.getOrCreateAdmin(id);
+        }
+        return saved;
+    }
+
+    /** On start-up, make every stored admin level match the person's real role. */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    @Transactional
+    public void syncAdminLevelsWithRoles() {
+        int n = entityManager.createNativeQuery("""
+                UPDATE users u
+                SET admin_level = CASE WHEN EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                                                    WHERE ur.user_id = u.id AND r.name = 'ROLE_SUPER_ADMIN')
+                                       THEN 'SUPER_ADMIN' ELSE 'STANDARD_ADMIN' END
+                WHERE EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                              WHERE ur.user_id = u.id AND r.name IN ('ROLE_ADMIN', 'ROLE_SUPER_ADMIN'))
+                  AND admin_level IS DISTINCT FROM CASE WHEN EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                                                    WHERE ur.user_id = u.id AND r.name = 'ROLE_SUPER_ADMIN')
+                                       THEN 'SUPER_ADMIN' ELSE 'STANDARD_ADMIN' END
+                """).executeUpdate();
+        if (n > 0) log.info("Synced admin level with role for {} administrator(s)", n);
     }
 
     private void validateNewAdmin(String email) {
@@ -152,8 +190,8 @@ public class AdminService {
         }
 
         return switch (adminLevel.trim().toUpperCase()) {
-            case "STANDARD", "STANDARD_ADMIN", "ADMIN", "DEPARTMENT_ADMIN" -> "STANDARD_ADMIN";
-            case "SENIOR", "SENIOR_ADMIN" -> "SENIOR_ADMIN";
+            // "Senior" never carried any extra permission, so it is treated as standard.
+            case "STANDARD", "STANDARD_ADMIN", "ADMIN", "DEPARTMENT_ADMIN", "SENIOR", "SENIOR_ADMIN" -> "STANDARD_ADMIN";
             case "SUPER", "SUPER_ADMIN", "SYSTEM_ADMIN" -> "SUPER_ADMIN";
             default -> throw new ValidationException("Unsupported admin level: " + adminLevel);
         };

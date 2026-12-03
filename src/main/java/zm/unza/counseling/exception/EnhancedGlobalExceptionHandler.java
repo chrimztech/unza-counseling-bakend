@@ -175,11 +175,15 @@ public class EnhancedGlobalExceptionHandler {
             AccessDeniedException ex, WebRequest request) {
 
         log.warn("Access denied: {}", ex.getMessage());
+        // Our own role-policy denials explain what is needed ("Only a super administrator
+        // can ..."); Spring's generic "Access Denied" keeps the standard wording.
+        String detail = ex.getMessage();
+        boolean explained = detail != null && !detail.isBlank() && !"Access Denied".equalsIgnoreCase(detail.trim());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ErrorResponse.builder()
                 .timestamp(LocalDateTime.now())
                 .status(HttpStatus.FORBIDDEN.value())
                 .error("Access Denied")
-                .message("You do not have permission to perform this action.")
+                .message(explained ? detail : "You do not have permission to perform this action.")
                 .path(path(request))
                 .build());
     }

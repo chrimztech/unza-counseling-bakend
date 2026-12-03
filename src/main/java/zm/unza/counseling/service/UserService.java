@@ -38,6 +38,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 @RequiredArgsConstructor
 public class UserService {
 
+    @Autowired
+    private RoleAccessPolicy roleAccess;
+
     // Field-injected so the existing constructors stay unchanged.
     @Autowired
     private RecordDeletionService recordDeletion;
@@ -83,6 +86,7 @@ public class UserService {
         return userRepository.findAll(pageable);
     }
 
+    @Transactional
     public User createUser(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new ValidationException("A user with this email already exists");
@@ -100,21 +104,21 @@ public class UserService {
         user.setEmailVerified(true);
         user.setAuthenticationSource(AuthenticationSource.INTERNAL);
 
-        java.util.Set<Role> roles = new java.util.HashSet<>();
         Role.ERole roleEnum;
         try {
-            roleEnum = request.getRole() != null
-                    ? Role.ERole.valueOf(request.getRole().startsWith("ROLE_") ? request.getRole() : "ROLE_" + request.getRole())
-                    : Role.ERole.ROLE_STUDENT;
+            roleEnum = request.getRole() != null ? RoleAccessPolicy.parse(request.getRole()) : Role.ERole.ROLE_STUDENT;
         } catch (IllegalArgumentException e) {
             throw new ValidationException("Invalid role specified: " + request.getRole());
         }
-        Role role = roleRepository.findByName(roleEnum)
-                .orElseThrow(() -> new ValidationException("Role not found: " + roleEnum));
-        roles.add(role);
+        if (roleEnum == null) roleEnum = Role.ERole.ROLE_STUDENT;
+        // Administrator, super administrator and security accounts: super admin only.
+        roleAccess.requireMayGrant(roleEnum);
 
-        user.setRoles(roles);
-        return userRepository.save(user);
+        user.setRoles(resolveRoles(roleEnum));
+        User saved = userRepository.saveAndFlush(user);
+        accountTypes.syncOne(saved.getId(), true);   // users.user_type follows the role
+        setAdminLevel(saved.getId(), roleEnum);
+        return saved;
     }
 
     @Transactional
@@ -123,24 +127,57 @@ public class UserService {
 
         Role.ERole roleEnum;
         try {
-            roleEnum = Role.ERole.valueOf(roleName.startsWith("ROLE_") ? roleName : "ROLE_" + roleName);
+            roleEnum = RoleAccessPolicy.parse(roleName);
         } catch (IllegalArgumentException e) {
             throw new ValidationException("Invalid role specified: " + roleName);
         }
-        Role newRole = roleRepository.findByName(roleEnum)
-                .orElseThrow(() -> new ValidationException("Role not found: " + roleEnum));
+        if (roleEnum == null) {
+            throw new ValidationException("Choose a role to assign");
+        }
+        roleAccess.requireMayGrant(roleEnum);
+
+        // Nobody changes their own access: another super administrator has to do it.
+        User currentUser = resolveCurrentUser();
+        if (currentUser != null && currentUser.getId().equals(user.getId())) {
+            throw new ValidationException("You cannot change your own role. Ask another super administrator.");
+        }
 
         // Changing away from ADMIN/SUPER_ADMIN must not leave the system with no
         // active administrator, same guard used for deactivation/deletion.
-        if (!roleEnum.name().equals("ROLE_ADMIN") && !roleEnum.name().equals("ROLE_SUPER_ADMIN")) {
+        if (roleEnum != Role.ERole.ROLE_ADMIN && roleEnum != Role.ERole.ROLE_SUPER_ADMIN) {
             guardAgainstRemovingLastAdministrator(user);
         }
+        // ...and there must always be at least one active super administrator left.
+        if (roleEnum != Role.ERole.ROLE_SUPER_ADMIN && user.hasRole("ROLE_SUPER_ADMIN")
+                && Boolean.TRUE.equals(user.getActive())
+                && userRepository.findActiveByRoleName(Role.ERole.ROLE_SUPER_ADMIN).size() <= 1) {
+            throw new ValidationException(
+                    "This is the last active super administrator. Make someone else a super administrator first.");
+        }
 
-        user.setRoles(new java.util.HashSet<>(java.util.Set.of(newRole)));
+        user.setRoles(resolveRoles(roleEnum));
         userRepository.saveAndFlush(user);
         accountTypes.syncOne(id, true);   // keep users.user_type in line with the new role
+        setAdminLevel(id, roleEnum);      // and the admin level shown on admin screens
         em.clear();                 // the reload below must see the new type
         return getUserById(id);
+    }
+
+    /** All roles that go with a primary role (a super administrator is also an administrator). */
+    private java.util.Set<Role> resolveRoles(Role.ERole primary) {
+        java.util.Set<Role> roles = new java.util.HashSet<>();
+        for (Role.ERole r : RoleAccessPolicy.rolesFor(primary)) {
+            roles.add(roleRepository.findByName(r)
+                    .orElseThrow(() -> new ValidationException("Role not found: " + r)));
+        }
+        return roles;
+    }
+
+    private void setAdminLevel(Long userId, Role.ERole primary) {
+        em.createNativeQuery("UPDATE users SET admin_level = CAST(:level AS varchar) WHERE id = :id")
+                .setParameter("level", RoleAccessPolicy.adminLevelFor(primary))
+                .setParameter("id", userId)
+                .executeUpdate();
     }
 
     public User updateUser(Long id, User user) {
