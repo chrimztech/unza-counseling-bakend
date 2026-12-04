@@ -11,6 +11,7 @@ import zm.unza.counseling.dto.response.ApiResponse;
 import zm.unza.counseling.entity.AiAssistantSettings;
 import zm.unza.counseling.entity.AiCategoryGuidance;
 import zm.unza.counseling.entity.AiCounsellingScenario;
+import zm.unza.counseling.entity.AiLearnedPhrase;
 import zm.unza.counseling.service.ai.*;
 
 import java.util.*;
@@ -28,6 +29,7 @@ public class AiKnowledgeAdminController {
 
     private final AiKnowledgeService knowledge;
     private final AiGatewayService gateway;
+    private final CrisisLearningService learner;
 
     @GetMapping("/stats")
     public ResponseEntity<ApiResponse<Map<String, Object>>> stats() {
@@ -103,6 +105,42 @@ public class AiKnowledgeAdminController {
     @PutMapping("/settings")
     public ResponseEntity<ApiResponse<AiAssistantSettings>> updateSettings(@RequestBody Map<String, Object> body, Authentication auth) {
         return ResponseEntity.ok(ApiResponse.success(knowledge.updateSettings(body, auth.getName()), "Settings saved"));
+    }
+
+    // ------------------------------------------------------------------ crisis learning
+
+    /** Learned crisis phrases, the auto-activate switch, and the last learning run's report. */
+    @GetMapping("/learning")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> learning() {
+        return ResponseEntity.ok(ApiResponse.success(learner.status()));
+    }
+
+    /** Retrain now and return the report (normally runs by itself on every change and nightly). */
+    @PostMapping("/learning/retrain")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> retrain(Authentication auth) {
+        learner.retrain("run by " + auth.getName());
+        return ResponseEntity.ok(ApiResponse.success(learner.status(), "Learning run finished"));
+    }
+
+    /** Approve (ACTIVE), reject (REJECTED) or return (SUGGESTED) a phrase, and/or change its severity. */
+    @PatchMapping("/learning/phrases/{id}")
+    public ResponseEntity<ApiResponse<AiLearnedPhrase>> reviewPhrase(@PathVariable Long id, @RequestBody Map<String, Object> body, Authentication auth) {
+        String status = body.get("status") == null ? null : String.valueOf(body.get("status"));
+        String severity = body.get("severity") == null ? null : String.valueOf(body.get("severity"));
+        return ResponseEntity.ok(ApiResponse.success(learner.review(id, status, severity, auth.getName()), "Phrase updated"));
+    }
+
+    @PostMapping("/learning/phrases")
+    public ResponseEntity<ApiResponse<AiLearnedPhrase>> addPhrase(@RequestBody Map<String, Object> body, Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.success(learner.add(Objects.toString(body.get("phrase"), null),
+                Objects.toString(body.get("severity"), "HIGH"), Objects.toString(body.get("category"), null), auth.getName()),
+                "Phrase added"));
+    }
+
+    @DeleteMapping("/learning/phrases/{id}")
+    public ResponseEntity<ApiResponse<Void>> deletePhrase(@PathVariable Long id) {
+        learner.delete(id);
+        return ResponseEntity.ok(ApiResponse.success(null, "Phrase deleted"));
     }
 
     /**

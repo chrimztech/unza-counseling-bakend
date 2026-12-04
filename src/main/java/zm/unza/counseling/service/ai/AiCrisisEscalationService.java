@@ -50,9 +50,17 @@ public class AiCrisisEscalationService {
      * HIGH phrases above, and the chat's own suicide/self-harm patterns.
      */
     public CrisisDetectionService.CrisisResult scan(String message) {
-        CrisisDetectionService.CrisisResult shared = crisisDetectionService.scan(message);
+        return scan(message, true);
+    }
+
+    /** As {@link #scan(String)}; {@code withLearned=false} uses only the hand-written rules (for the learner's before/after report). */
+    public CrisisDetectionService.CrisisResult scan(String message, boolean withLearned) {
+        CrisisDetectionService.CrisisResult shared = withLearned
+                ? crisisDetectionService.scan(message) : crisisDetectionService.scanBuiltIn(message);
         if (shared.severity() == CrisisDetectionService.Severity.CRITICAL) return shared;
-        List<String> danger = shared.triggeredKeywords().stream().filter(CHAT_ALERT_HIGH::contains).toList();
+        // Learned HIGH phrases came from cases counsellors rated risky, so they alert in the chat too.
+        List<String> danger = shared.triggeredKeywords().stream()
+                .filter(k -> CHAT_ALERT_HIGH.contains(k) || crisisDetectionService.isLearned(k)).toList();
         if (!danger.isEmpty()) return new CrisisDetectionService.CrisisResult(CrisisDetectionService.Severity.HIGH, danger);
         List<String> patternWords = AiAssistantService.crisisPatternHits(message).stream()
                 .map(h -> h.text().toLowerCase(Locale.ROOT).strip()).distinct().toList();

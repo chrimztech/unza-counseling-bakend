@@ -73,7 +73,7 @@ class AiKnowledgeImportTest {
         contacts.setSecurityPhone("+260 211 000 001");
         when(contactRepo.findById(zm.unza.counseling.entity.SupportContactSettings.SINGLETON_ID)).thenReturn(Optional.of(contacts));
         AiKnowledgeService svc = new AiKnowledgeService(scen, guid, set, new AiScenarioImporter(),
-                new zm.unza.counseling.service.SupportContactService(contactRepo));
+                new zm.unza.counseling.service.SupportContactService(contactRepo), e -> { });
         // With no free-text crisis contacts, the admin-configured numbers reach the AI's instructions.
         assertTrue(svc.buildWellnessSystemPrompt("hello", null, null).systemPrompt().contains("UNZA Security: +260 211 000 001"));
 

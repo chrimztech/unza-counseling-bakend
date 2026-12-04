@@ -189,7 +189,10 @@ public class DecisionAttributionService {
         String drop = "NONE".equals(span.ratingIfRemoved())
                 ? " Without this phrase the message would not be flagged."
                 : span.ratingIfRemoved() != null ? " Without this phrase the rating would be " + span.ratingIfRemoved() + "." : "";
-        return "Part of " + phrase + ", a phrase on the detector's crisis list." + drop + share;
+        String list = span.category() != null && span.category().contains("(learned")
+                ? ", a phrase the detector learned from cases counsellors rated risky."
+                : ", a phrase on the detector's crisis list.";
+        return "Part of " + phrase + list + drop + share;
     }
 
     /** Why a word carries weight in the choice of counsellor scenario. */

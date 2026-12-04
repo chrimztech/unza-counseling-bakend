@@ -52,6 +52,15 @@ public class AiAssistantSettings {
     @Column(name = "counsellor_explanations_enabled")
     private Boolean counsellorExplanationsEnabled = true;
 
+    /**
+     * Whether phrases the crisis detector learns with strong evidence (several counsellor-labelled
+     * risky cases, never in a low-risk one) start raising alerts without waiting for a review. Null means true.
+     */
+    @Column(name = "crisis_learning_auto")
+    private Boolean crisisLearningAuto = true;
+
+    public boolean crisisLearningAutoOn() { return !Boolean.FALSE.equals(crisisLearningAuto); }
+
     public boolean studentExplanationsOn() { return !Boolean.FALSE.equals(studentExplanationsEnabled); }
     public boolean counsellorExplanationsOn() { return !Boolean.FALSE.equals(counsellorExplanationsEnabled); }
 

@@ -81,8 +81,9 @@ public class CrisisExplanationService {
         for (CrisisDetectionService.PhraseHit h : detector.findPhrases(text)) {
             boolean alerting = h.severity() == Severity.CRITICAL
                     || source != Source.AI_CHAT
-                    || AiCrisisEscalationService.isChatAlertPhrase(h.phrase());
-            cands.add(new Cand(h.start(), h.end(), h.phrase(), CATEGORY.getOrDefault(h.phrase(), "crisis language"), alerting));
+                    || AiCrisisEscalationService.isChatAlertPhrase(h.phrase())
+                    || detector.isLearned(h.phrase());
+            cands.add(new Cand(h.start(), h.end(), h.phrase(), categoryOf(h.phrase()), alerting));
         }
         if (source == Source.AI_CHAT) {
             for (AiAssistantService.PatternHit h : AiAssistantService.crisisPatternHits(text)) {
@@ -98,8 +99,7 @@ public class CrisisExplanationService {
         for (Cand c : cands) {
             Cand last = kept.isEmpty() ? null : kept.get(kept.size() - 1);
             if (last != null && c.start() < last.end()) {
-                String cat = CATEGORY_PRIORITY.indexOf(c.category()) < CATEGORY_PRIORITY.indexOf(last.category())
-                        ? c.category() : last.category();
+                String cat = priority(c.category()) < priority(last.category()) ? c.category() : last.category();
                 kept.set(kept.size() - 1, new Cand(last.start(), Math.max(last.end(), c.end()), null, cat,
                         last.alerting() || c.alerting()));
             } else {
@@ -133,9 +133,27 @@ public class CrisisExplanationService {
         return new Explanation(text, rating.name(), spans, categories, whyFlagged(rating, spans), true);
     }
 
+    /** Built-in phrases have a fixed category; learned ones say where they came from. */
+    private String categoryOf(String phrase) {
+        String c = CATEGORY.get(phrase);
+        if (c != null) return c;
+        CrisisDetectionService.LearnedPhrase lp = detector.learnedPhrase(phrase);
+        if (lp != null) {
+            return (lp.category() == null ? "crisis language" : lp.category().toLowerCase(Locale.ROOT))
+                    + " (learned from counsellor cases)";
+        }
+        return "crisis language";
+    }
+
+    /** Lower is more specific; categories not in the list (e.g. learned ones) rank last. */
+    private static int priority(String category) {
+        int i = CATEGORY_PRIORITY.indexOf(category);
+        return i < 0 ? CATEGORY_PRIORITY.size() : i;
+    }
+
     /** Explanation from the stored keywords alone, for older alerts whose text is gone. */
     public Explanation fromKeywords(List<String> keywords, String severity) {
-        List<String> cats = keywords.stream().map(k -> CATEGORY.getOrDefault(k, "crisis language")).distinct().toList();
+        List<String> cats = keywords.stream().map(this::categoryOf).distinct().toList();
         String why = keywords.isEmpty() ? "Flagged " + severity + "."
                 : "Flagged " + severity + ": contained " + quoteList(keywords) + ". The original text is no longer available.";
         return new Explanation(null, severity, List.of(), cats, why, false);

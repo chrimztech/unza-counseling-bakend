@@ -97,6 +97,12 @@ public class AiKnowledgeService {
     private final AiAssistantSettingsRepository settingsRepository;
     private final AiScenarioImporter importer;
     private final zm.unza.counseling.service.SupportContactService supportContacts;
+    private final org.springframework.context.ApplicationEventPublisher events;
+
+    /** Tells the crisis learner the labelled scenarios changed (it retrains after the commit). */
+    private void trainingDataChanged(String reason) {
+        events.publishEvent(new CrisisLearningService.TrainingDataChanged(reason));
+    }
 
     private volatile Bm25Index index;
 
@@ -216,6 +222,10 @@ public class AiKnowledgeService {
             invalidate();
         }
         applyExplainability(s, body);
+        if (body.containsKey("crisisLearningAuto")) {
+            s.setCrisisLearningAuto(Boolean.TRUE.equals(body.get("crisisLearningAuto")));
+            trainingDataChanged("auto-activate switched " + (s.crisisLearningAutoOn() ? "on" : "off"));
+        }
         if (body.containsKey("examplesPerReply")) {
             int n = Integer.parseInt(String.valueOf(body.get("examplesPerReply")));
             if (n < 0 || n > MAX_EXAMPLES) throw new ValidationException("examplesPerReply must be between 0 and " + MAX_EXAMPLES);
@@ -288,6 +298,7 @@ public class AiKnowledgeService {
         s.setUpdatedBy(actor);
         settingsRepository.save(s);
         invalidate();
+        trainingDataChanged("scenarios imported");
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("summary", summary);
@@ -338,6 +349,7 @@ public class AiKnowledgeService {
         s.setUpdatedBy(actor);
         AiCounsellingScenario saved = scenarioRepository.save(s);
         invalidate();
+        trainingDataChanged("scenario saved");
         return saved;
     }
 
@@ -346,6 +358,7 @@ public class AiKnowledgeService {
         if (!scenarioRepository.existsById(id)) throw new ResourceNotFoundException("Scenario not found: " + id);
         scenarioRepository.deleteById(id);
         invalidate();
+        trainingDataChanged("scenario deleted");
     }
 
     // ============================================================================ guidance

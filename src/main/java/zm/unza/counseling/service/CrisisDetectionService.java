@@ -2,10 +2,7 @@ package zm.unza.counseling.service;
 
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 
 @Service
 public class CrisisDetectionService {
@@ -43,6 +40,39 @@ public class CrisisDetectionService {
         "trauma", "ptsd"
     );
 
+    /** A phrase learned from counsellor-labelled data (see CrisisLearningService). */
+    public record LearnedPhrase(String phrase, Severity severity, String category) {}
+
+    /** Active learned phrases; swapped as a whole when the learner retrains. */
+    private volatile Map<String, LearnedPhrase> learned = Map.of();
+
+    public void setLearnedPhrases(Collection<LearnedPhrase> phrases) {
+        Map<String, LearnedPhrase> m = new LinkedHashMap<>();
+        for (LearnedPhrase p : phrases) {
+            if (p.phrase() != null && !p.phrase().isBlank() && p.severity() != Severity.NONE) {
+                m.put(p.phrase().toLowerCase(Locale.ROOT).strip(), p);
+            }
+        }
+        learned = Collections.unmodifiableMap(m);
+    }
+
+    public boolean isLearned(String phrase) { return phrase != null && learned.containsKey(phrase); }
+
+    public LearnedPhrase learnedPhrase(String phrase) { return phrase == null ? null : learned.get(phrase); }
+
+    public int learnedCount() { return learned.size(); }
+
+    /** The hand-written phrase lists (both severities). */
+    public static List<String> builtInPhrases() {
+        List<String> all = new ArrayList<>(CRITICAL_PHRASES);
+        all.addAll(HIGH_PHRASES);
+        return all;
+    }
+
+    private List<String> learned(Severity s) {
+        return learned.values().stream().filter(p -> p.severity() == s).map(LearnedPhrase::phrase).toList();
+    }
+
     /**
      * Whole-word match. Plain substring matching raised CRITICAL alerts for everyday words —
      * "begun" (gun), "bombed my exam" (bomb), "grapes" (rape) — so each phrase must start and end
@@ -78,6 +108,8 @@ public class CrisisDetectionService {
         String lower = new String(chars);
         addHits(lower, CRITICAL_PHRASES, Severity.CRITICAL, hits);
         addHits(lower, HIGH_PHRASES, Severity.HIGH, hits);
+        addHits(lower, learned(Severity.CRITICAL), Severity.CRITICAL, hits);
+        addHits(lower, learned(Severity.HIGH), Severity.HIGH, hits);
         return hits;
     }
 
@@ -100,14 +132,30 @@ public class CrisisDetectionService {
      * Scans one or more text fields and returns the highest severity found plus all triggered phrases.
      */
     public CrisisResult scan(String... texts) {
+        return scan(true, texts);
+    }
+
+    /** The same scan with only the hand-written lists (used by the learner to find what they miss). */
+    public CrisisResult scanBuiltIn(String... texts) {
+        return scan(false, texts);
+    }
+
+    private CrisisResult scan(boolean withLearned, String... texts) {
         List<String> triggered = new ArrayList<>();
         Severity highest = Severity.NONE;
+        List<String> critical = CRITICAL_PHRASES, high = HIGH_PHRASES;
+        if (withLearned && !learned.isEmpty()) {
+            critical = new ArrayList<>(CRITICAL_PHRASES);
+            critical.addAll(learned(Severity.CRITICAL));
+            high = new ArrayList<>(HIGH_PHRASES);
+            high.addAll(learned(Severity.HIGH));
+        }
 
         for (String text : texts) {
             if (text == null || text.isBlank()) continue;
             String lower = text.toLowerCase(Locale.ROOT).replace('’', '\'');
 
-            for (String phrase : CRITICAL_PHRASES) {
+            for (String phrase : critical) {
                 if (containsPhrase(lower, phrase) && !triggered.contains(phrase)) {
                     triggered.add(phrase);
                     highest = Severity.CRITICAL;
@@ -115,7 +163,7 @@ public class CrisisDetectionService {
             }
 
             if (highest != Severity.CRITICAL) {
-                for (String phrase : HIGH_PHRASES) {
+                for (String phrase : high) {
                     if (containsPhrase(lower, phrase) && !triggered.contains(phrase)) {
                         triggered.add(phrase);
                         if (highest == Severity.NONE) highest = Severity.HIGH;

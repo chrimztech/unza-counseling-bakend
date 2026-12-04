@@ -35,6 +35,15 @@ public class CrisisAlertController {
 
     private final CrisisAlertRepository crisisAlertRepository;
     private final UserRepository userRepository;
+    private final org.springframework.context.ApplicationEventPublisher events;
+
+    /** A reviewed alert is a new labelled example for the crisis learner (it retrains after the commit). */
+    private CrisisAlert reviewed(CrisisAlert alert) {
+        CrisisAlert saved = crisisAlertRepository.save(alert);
+        events.publishEvent(new zm.unza.counseling.service.ai.CrisisLearningService.TrainingDataChanged(
+                "alert " + saved.getId() + " marked " + saved.getStatus()));
+        return saved;
+    }
 
     @GetMapping
     public Page<CrisisAlertResponse> listAlerts(
@@ -82,7 +91,7 @@ public class CrisisAlertController {
         alert.setReviewedAt(LocalDateTime.now());
         if (body != null && body.get("notes") != null) alert.setCounselorNotes(body.get("notes"));
 
-        return CrisisAlertResponse.from(crisisAlertRepository.save(alert));
+        return CrisisAlertResponse.from(reviewed(alert));
     }
 
     @Transactional
@@ -101,7 +110,7 @@ public class CrisisAlertController {
         alert.setReviewedAt(LocalDateTime.now());
         if (body != null && body.get("notes") != null) alert.setCounselorNotes(body.get("notes"));
 
-        return CrisisAlertResponse.from(crisisAlertRepository.save(alert));
+        return CrisisAlertResponse.from(reviewed(alert));
     }
 
     @Transactional
@@ -120,7 +129,7 @@ public class CrisisAlertController {
         alert.setReviewedAt(LocalDateTime.now());
         if (body != null && body.get("notes") != null) alert.setCounselorNotes(body.get("notes"));
 
-        return CrisisAlertResponse.from(crisisAlertRepository.save(alert));
+        return CrisisAlertResponse.from(reviewed(alert));
     }
 
     // UserDetailsServiceImpl sets the security principal's "username" to the
