@@ -41,6 +41,7 @@ public class ChatController {
     private final AiCrisisEscalationService crisisEscalation;
     private final AiStudentMemoryService studentMemory;
     private final zm.unza.counseling.service.ai.DecisionAttributionService attribution;
+    private final zm.unza.counseling.service.ai.AiKnowledgeService knowledge;
 
     /**
      * Resolve the authenticated caller's user id. Derived from the SecurityContext/Principal
@@ -211,13 +212,31 @@ public class ChatController {
         body.put("model", model);
         // Step-by-step account of how the reply was produced ("How I worked this out" panel).
         body.put("trace", trace);
-        // SHAP/LIME word weights for this message: only when student explanations are on (trace sent).
-        if (trace != null) {
-            try { body.put("wordWeights", attribution.forStudent(message)); }
-            catch (Exception e) { log.warn("Word weights failed for chat message {}: {}", savedId, e.toString()); }
-        }
+        // SHAP/LIME word weights are not computed here: they took most of the system's own time per
+        // reply under load. The "How I worked this out" panel fetches them from /messages/{id}/word-weights
+        // when the student opens it. Offered only when student explanations are on (trace sent).
+        body.put("wordWeightsAvailable", trace != null && savedId != null);
         body.put("timestamp", createdAt);
         return ResponseEntity.ok(ApiResponse.success(body, "Message sent"));
+    }
+
+    /**
+     * SHAP/LIME word weights for one of the caller's own messages, computed on demand for the
+     * "How I worked this out" panel. Only while an admin has student explanations switched on.
+     */
+    @GetMapping("/messages/{id}/word-weights")
+    public ResponseEntity<ApiResponse<zm.unza.counseling.service.ai.DecisionAttributionService.Report>> wordWeights(
+            @PathVariable Long id, Authentication authentication) {
+        if (!knowledge.settings().studentExplanationsOn()) {
+            return ResponseEntity.status(403).body(ApiResponse.error("Explanations are switched off"));
+        }
+        Long uid = currentUserId(authentication);
+        ChatMessage m = chatMessageRepository.findById(id).orElse(null);
+        // Same answer for "not yours" and "not found", so ids of other people's messages can't be probed.
+        if (m == null || !uid.equals(m.getUserId()) || m.getMessage() == null || m.getMessage().isBlank()) {
+            return ResponseEntity.status(404).body(ApiResponse.error("Message not found"));
+        }
+        return ResponseEntity.ok(ApiResponse.success(attribution.forStudent(m.getMessage())));
     }
 
     @DeleteMapping("/history/{userId}")
